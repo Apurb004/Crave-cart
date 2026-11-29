@@ -138,9 +138,67 @@ pytest -v
 
 ---
 
+## 🌐 Configuration & Deployment (Render & PostgreSQL)
+
+CraveCart is configured with separate, dedicated environments for **Development**, **Testing**, and **Production**.
+
+### 1. Development Configuration
+- **Database**: Local SQLite stored at `instance/cravecart.db`.
+- **Debug Mode**: `DEBUG = True` with live reloading.
+- **Cookies**: Standard cookies over HTTP (`SESSION_COOKIE_SECURE = False`, `SESSION_COOKIE_HTTPONLY = True`, `SESSION_COOKIE_SAMESITE = 'Lax'`).
+- **Secret Key**: Loaded from `.env`, with a safe fallback for local developers.
+
+### 2. Production Configuration
+- **Database**: PostgreSQL hosted on Render (accessed via `DATABASE_URL`).
+- **Driver**: `psycopg2-binary` (compatible with modern SQLAlchemy).
+- **Debug Mode**: Strictly disabled (`DEBUG = False`, `TESTING = False`).
+- **HTTPS & Cookie Security**: Enforces HTTPS-only cookies (`SESSION_COOKIE_SECURE = True`), JavaScript-inaccessible tokens (`SESSION_COOKIE_HTTPONLY = True`), and `SameSite='Lax'`.
+- **Zero Insecure Defaults**: The application safely refuses to start if `SECRET_KEY` or `DATABASE_URL` is missing.
+
+### 3. Required Render Environment Variables
+Configure the following environment variables in your Render Web Service dashboard under **Environment**:
+
+| Variable | Value / Description | Example |
+| :--- | :--- | :--- |
+| `FLASK_ENV` | Explicit environment selector | `production` |
+| `SECRET_KEY` | 64-character cryptographic random string | Run `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `DATABASE_URL` | Render PostgreSQL internal connection string | `postgres://user:pass@dpg-...-a.oregon-postgres.render.com/cravecart` |
+| `PYTHON_VERSION`| Target Python runtime version | `3.9.6` (or `3.10` / `3.11`) |
+
+### 4. PostgreSQL Connection & Dialect Normalization
+Render provides PostgreSQL connection strings with the legacy `postgres://` prefix. Modern SQLAlchemy strictly expects `postgresql://` and defaults to psycopg 3 if the driver is unspecified. 
+
+CraveCart includes automatic database URL normalization (`normalize_database_url` in `config.py`), seamlessly translating `postgres://` and unqualified `postgresql://` into `postgresql+psycopg2://` so the installed `psycopg2` driver is explicitly utilized without manual intervention.
+
+### 5. Render Build & Start Commands
+- **Build Command**:
+  ```bash
+  pip install -r requirements.txt
+  ```
+- **Start Command**:
+  ```bash
+  gunicorn run:app
+  ```
+
+### 6. Database Initialization on Render
+In production, database tables are **not** created automatically on web worker startup (preventing race conditions across multi-worker deployments). 
+
+After deploying your web service and PostgreSQL database on Render:
+1. Open the **Render Shell** tab for your web service.
+2. Initialize database tables and seed demo dishes:
+   ```bash
+   flask init-db
+   flask seed-db
+   flask create-admin
+   ```
+
+---
+
 ## 🛡️ Security Highlights
 
 1. **No Client-Side Price Reliance**: All cart line items and order totals are calculated directly on the server against active database prices.
 2. **Password Encryption**: Uses salted PBKDF2-SHA256 password hashes; plaintext passwords are never stored.
 3. **Role-Based Guards**: Administrative endpoints are protected via strict role authorization checks (`role == 'admin'`).
 4. **CSRF Tokens**: All form mutations and AJAX calls are verified using CSRF protection.
+5. **HTTPS Session Protection**: In production, all session cookies and remember-me tokens are restricted to HTTPS with SameSite=Lax and HttpOnly flags.
+6. **Safe Production Failures**: No fallback secrets exist in production; missing environment variables halt startup safely without exposing credentials.
